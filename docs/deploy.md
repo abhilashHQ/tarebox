@@ -176,8 +176,9 @@ aws ec2 describe-snapshots --owner-ids self --filters Name=tag:backup,Values=tar
   --query 'sort_by(Snapshots,&StartTime)[].[SnapshotId,StartTime,State]' --output table
 ```
 
-To go back to one, replace the server's disk with it. The server restarts, and everything written since
-the snapshot is gone from it. The old disk is kept, detached, until you delete it.
+To go back to one, replace the server's disk with it. The server has to be running and restarts by itself.
+Everything written since the snapshot is gone from it. The old disk is kept, detached and still billed,
+until you delete it. Only snapshots of this server's own disk work, not copies of them.
 
 ```bash
 aws ec2 create-replace-root-volume-task --instance-id <instance-id> --snapshot-id <snapshot-id>

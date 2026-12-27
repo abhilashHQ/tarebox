@@ -32,8 +32,8 @@ the operator's address, which changes on a home connection.
 - **Sandboxes run on gVisor by default** (`SANDBOX_RUNTIME=runsc`), the same pinned release as the
   fleet. CI runs the sandbox, agent and worker integration tests on it.
 - **Containers can't read instance metadata.** Every read needs a token, and with a hop limit of 1 the
-  token never gets past Docker's bridge. The server's role can open a Session Manager shell and is
-  denied every Parameter Store read.
+  token never gets past Docker's bridge. The server's role can open a Session Manager shell and
+  nothing else.
 - **Terraform creates the server** (`infra/server`), separately from the fleet in `infra/aws`: a
   `t3a.large` (2 vCPU, 8 GiB, x86) in `ap-south-1` with a 40 GiB gp3 disk, a fixed IP and its own VPC.
   Terraform refuses to destroy it, because the disk is the database.

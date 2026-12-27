@@ -14,25 +14,21 @@ resource "aws_iam_role" "server" {
   assume_role_policy = data.aws_iam_policy_document.assume["ec2"].json
 }
 
-resource "aws_iam_role_policy_attachment" "session_manager" {
-  role       = aws_iam_role.server.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-}
-
-# The managed policy above can also read every parameter in the account, the fleet's provider keys
-# included. Session Manager doesn't need that.
-resource "aws_iam_role_policy" "no_parameters" {
-  name = "no-parameters"
+# Only what a Session Manager shell needs. The managed AmazonSSMManagedInstanceCore policy also reads
+# every parameter in the account, the fleet's provider keys included.
+resource "aws_iam_role_policy" "session_manager" {
+  name = "session-manager"
   role = aws_iam_role.server.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Deny"
+      Effect = "Allow"
       Action = [
-        "ssm:GetParameter",
-        "ssm:GetParameters",
-        "ssm:GetParametersByPath",
-        "ssm:GetParameterHistory",
+        "ssm:UpdateInstanceInformation",
+        "ssmmessages:CreateControlChannel",
+        "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel",
+        "ssmmessages:OpenDataChannel",
       ]
       Resource = "*"
     }]
