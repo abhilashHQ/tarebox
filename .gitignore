@@ -23,6 +23,9 @@ infra/aws/.terraform/
 infra/aws/*.tfstate*
 infra/aws/terraform.tfvars
 infra/aws/.terraform.lock.hcl.bak
+infra/server/.terraform/
+infra/server/*.tfstate*
+infra/server/*.tfplan
 
 # vercel cli link
 .vercel

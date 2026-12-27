@@ -1,45 +1,50 @@
 # infra/deploy
 
 Production stack for one VM ([ADR 0012](../../docs/decisions/0012-single-vm-deployment.md)), on AWS
-EC2 ([ADR 0013](../../docs/decisions/0013-hosting-on-aws-ec2.md)):
-Caddy in front, web, api, the LLM gateway, worker and Redis behind it, Postgres on Neon.
+EC2 ([ADR 0022](../../docs/decisions/0022-one-server-with-its-own-database.md)):
+Caddy in front, web, api, the LLM gateway, worker, Redis and Postgres behind it.
 
-| Service   | Image                                     | Exposed    | Gets                                                            |
-| --------- | ----------------------------------------- | ---------- | --------------------------------------------------------------- |
-| `caddy`   | `caddy:2.10-alpine`                       | 80, 443    | `TAREBOX_DOMAIN`; certificates in the `caddy-data` volume       |
-| `web`     | `${TAREBOX_IMAGE}-web:${TAREBOX_TAG}`     | no         | `API_URL`, `TAREBOX_PASSWORD_HASH`, `SESSION_SECRET`            |
-| `api`     | `${TAREBOX_IMAGE}-api:${TAREBOX_TAG}`     | no         | `DATABASE_URL`, LLM model settings, the gateway and token       |
-| `gateway` | `${TAREBOX_IMAGE}-gateway:${TAREBOX_TAG}` | no         | lanes, failover chains, provider keys, `DATABASE_URL`           |
-| `worker`  | `${TAREBOX_IMAGE}-worker:${TAREBOX_TAG}`  | no         | the api's, `DATABASE_URL_UNPOOLED`, sandbox, Docker, GitHub App |
-| `redis`   | `redis:7.4-alpine`                        | no         | append-only file in the `redis-data` volume                     |
-| `sandbox` | `${SANDBOX_IMAGE}`                        | never runs | listed so `docker compose --profile image pull` fetches it      |
+| Service    | Image                                     | Exposed    | Gets                                                       |
+| ---------- | ----------------------------------------- | ---------- | ---------------------------------------------------------- |
+| `caddy`    | `caddy:2.10-alpine`                       | 80, 443    | `TAREBOX_DOMAIN`; certificates in the `caddy-data` volume  |
+| `web`      | `${TAREBOX_IMAGE}-web:${TAREBOX_TAG}`     | no         | `API_URL`, `TAREBOX_PASSWORD_HASH`, `SESSION_SECRET`       |
+| `api`      | `${TAREBOX_IMAGE}-api:${TAREBOX_TAG}`     | no         | `DATABASE_URL`, LLM model settings, the gateway and token  |
+| `gateway`  | `${TAREBOX_IMAGE}-gateway:${TAREBOX_TAG}` | no         | lanes, failover chains, provider keys, `DATABASE_URL`      |
+| `worker`   | `${TAREBOX_IMAGE}-worker:${TAREBOX_TAG}`  | no         | the api's, sandbox image and runtime, Docker, GitHub App   |
+| `postgres` | `postgres:17-alpine`                      | no         | the database in the `postgres-data` volume                 |
+| `migrate`  | the api's                                 | no         | applies migrations, then exits; the others wait for it     |
+| `redis`    | `redis:7.4-alpine`                        | no         | append-only file in the `redis-data` volume                |
+| `sandbox`  | `${SANDBOX_IMAGE}`                        | never runs | listed so `docker compose --profile image pull` fetches it |
 
 - `Caddyfile`: TLS for `TAREBOX_DOMAIN`, HSTS and other security headers, compression, and
   `flush_interval -1` so the live stream isn't buffered. Caddy sets `X-Forwarded-For` from the
   connection, which the login rate limit relies on.
 - `.env.example`: every variable, copied to `.env` (mode 600) on the server. Compose reads it only
   to fill in the services' `environment`, so no service sees variables it doesn't use.
+- `init-env.sh` creates that `.env` and fills in the secrets the server can generate; values already set
+  are kept.
+- `bootstrap.sh` prepares a fresh Ubuntu 24.04 machine: Docker, gVisor, swap, security updates and
+  `/opt/tarebox`. [`infra/server`](../server) runs both scripts on first boot.
 - The GitHub App key is mounted as a Compose secret at `/run/secrets/github-app`; the file must be
-  readable by uid 1000 (the images' `node` user). Leave `GITHUB_APP_ID` empty to run without
-  publishing.
+  readable by uid 1000 (the images' `node` user). To run without publishing, leave `GITHUB_APP_ID`
+  empty and the key file as `init-env.sh` made it.
 
 ## Run it
 
-The full runbook, from the AWS account to operating the instance, is [`docs/deploy.md`](../../docs/deploy.md);
-`bootstrap.sh` prepares a fresh Ubuntu VM (Docker, swap, security updates, `/opt/tarebox`). On the
-VM this folder is all of the repository there is: a sparse checkout at `/opt/tarebox`, updated with
-`git pull`, next to the `.env` and key file that never leave the server.
+The full runbook, from the AWS account to operating the instance, is [`docs/deploy.md`](../../docs/deploy.md). On the VM this folder is all of the repository there is: a
+sparse checkout at `/opt/tarebox`, updated with `git pull`, next to the `.env` and key file that never
+leave the server.
 
 ```bash
-cp .env.example .env && chmod 600 .env    # fill it in
-docker compose --profile image pull sandbox
-docker compose pull && docker compose up -d
+bash init-env.sh && nano .env    # set the domain, the password hash and a provider key
+docker compose --profile image pull && docker compose up -d
 docker compose ps && docker compose logs -f worker
 ```
 
 To try it on a development machine, build the images instead (`docker compose build`, or set
 `TAREBOX_IMAGE` and `TAREBOX_TAG` to local tags) and use `TAREBOX_DOMAIN=localhost`, for which Caddy issues
-a certificate from its own local authority (`curl -k`). Use a project name of your own
+a certificate from its own local authority (`curl -k`). Set
+`SANDBOX_RUNTIME=runc` if the machine has no gVisor. Use a project name of your own
 (`docker compose -p tarebox-local ...`) so it doesn't share containers or volumes with the
 development Redis in `infra/compose.yml`.
 

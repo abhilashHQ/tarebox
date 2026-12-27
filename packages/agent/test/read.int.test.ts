@@ -8,6 +8,7 @@ import { grep, glob, viewFile } from '../src/tools/read.ts';
 import type { ToolContext } from '../src/types.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const root = '/workspace/repo';
 let sandbox: Sandbox;
 let fixture: string;
@@ -40,7 +41,7 @@ beforeAll(async () => {
     await mkdir(join(fixture, path, '..'), { recursive: true });
     await writeFile(join(fixture, path), content);
   }
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
   await sandbox.putFiles(fixture, root);
   await sandbox.exec('git init -q', { cwd: root });
   ctx = createToolContext({ sandbox, root, testCommand: 'true' });

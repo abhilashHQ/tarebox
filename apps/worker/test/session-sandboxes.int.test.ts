@@ -21,6 +21,7 @@ import type { WorkerDeps } from '../src/types.ts';
 
 const fixture = fileURLToPath(new URL('../../../packages/agent/fixtures/add-bug', import.meta.url));
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const dirs: string[] = [];
 let db: TestDb;
 let sessions: SessionSandboxes;
@@ -49,6 +50,7 @@ const deps = (llm: LLMProvider, lines: string[] = []): WorkerDeps => ({
   db,
   workerId: 'kept-test',
   sandboxImage: image,
+  sandboxRuntime: runtime,
   createLLM: () => llm,
   allowFileRepos: true,
   watchIntervalMs: 200,

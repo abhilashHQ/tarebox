@@ -1,6 +1,6 @@
 # 0012. Deploying on one VM with Docker Compose
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [0022](0022-one-server-with-its-own-database.md)
 - Date: 2026-10-28
 
 ## Context

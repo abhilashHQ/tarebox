@@ -108,7 +108,8 @@ enters a sandbox.
 One worker's sandbox pool is in memory, so a follow-up or a resumed turn on another worker
 rebuilds its box. The Codex engine is not journaled and restarts its phase after a crash. Incremental
 installs are npm only. Only public repositories with the app installed can be published. The
-sandbox is Docker with no network, not a VM or gVisor. The web app has a single-user sign-in
+sandbox is a container with no network, not a VM: on gVisor where it is deployed
+([ADR 0022](decisions/0022-one-server-with-its-own-database.md)), on plain Docker in development. The web app has a single-user sign-in
 ([ADR 0011](decisions/0011-single-user-sign-in.md)) and the API takes per-tenant keys; there is no
 self-serve signup. The gateway's AIMD probe always overshoots by one call, so at very small
 concurrency limits (about 4 and under) its 429 rate sits close to ADR 0019's 5% bar.

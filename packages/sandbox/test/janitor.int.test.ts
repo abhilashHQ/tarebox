@@ -6,6 +6,7 @@ import { listSandboxes, reapSandboxes } from '../src/janitor.ts';
 
 const docker = new Docker();
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const scope = { 'tarebox.test': `janitor-${randomUUID()}` };
 
 async function waitUntilListedStopped(id: string) {
@@ -23,9 +24,9 @@ afterAll(async () => {
 
 describe('reapSandboxes', () => {
   it('reaps stopped and orphaned sandboxes, keeps healthy ones', async () => {
-    const healthy = await createSandbox({ image, owner: 'alive', labels: scope }, docker);
-    const orphan = await createSandbox({ image, owner: 'gone', labels: scope }, docker);
-    const stopped = await createSandbox({ image, owner: 'alive', labels: scope }, docker);
+    const healthy = await createSandbox({ image, runtime, owner: 'alive', labels: scope }, docker);
+    const orphan = await createSandbox({ image, runtime, owner: 'gone', labels: scope }, docker);
+    const stopped = await createSandbox({ image, runtime, owner: 'alive', labels: scope }, docker);
     await docker.getContainer(stopped.id).kill();
     await waitUntilListedStopped(stopped.id);
 
@@ -56,7 +57,7 @@ describe('reapSandboxes', () => {
   });
 
   it('respects the grace period for new sandboxes', async () => {
-    await createSandbox({ image, owner: 'gone', labels: scope }, docker);
+    await createSandbox({ image, runtime, owner: 'gone', labels: scope }, docker);
     const reaped = await reapSandboxes({ labels: scope, isOwnerAlive: () => false }, docker);
     expect(reaped).toEqual([]);
   });

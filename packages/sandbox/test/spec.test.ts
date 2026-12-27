@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { containerSpec, DEFAULT_LIMITS, OWNER_LABEL, SANDBOX_LABEL } from '../src/spec.ts';
+import {
+  containerSpec,
+  DEFAULT_LIMITS,
+  diskLimitMb,
+  OWNER_LABEL,
+  SANDBOX_LABEL,
+} from '../src/spec.ts';
+
+describe('diskLimitMb', () => {
+  it('is the workspace limit, rounded up to whole GiB on gVisor', () => {
+    expect(diskLimitMb({})).toBe(1024);
+    expect(diskLimitMb({ limits: { workspaceMb: 50 } })).toBe(50);
+    expect(diskLimitMb({ limits: { workspaceMb: 50 }, runtime: 'runsc' })).toBe(1024);
+    expect(diskLimitMb({ limits: { workspaceMb: 2048 }, runtime: 'runsc' })).toBe(2048);
+    expect(diskLimitMb({ limits: { workspaceMb: 2049 }, runtime: 'runsc' })).toBe(3072);
+  });
+});
 
 describe('containerSpec', () => {
   const spec = containerSpec({ image: 'img' });

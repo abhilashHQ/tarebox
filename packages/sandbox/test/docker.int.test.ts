@@ -4,10 +4,14 @@ import { createSandbox } from '../src/docker.ts';
 
 const docker = new Docker();
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 
 describe('createSandbox', () => {
   it('starts a locked-down container and removes it', async () => {
-    const sandbox = await createSandbox({ image, labels: { 'tarebox.test': '1' } }, docker);
+    const sandbox = await createSandbox(
+      { image, runtime, labels: { 'tarebox.test': '1' } },
+      docker,
+    );
     const info = await docker.getContainer(sandbox.id).inspect();
 
     expect(info.State.Running).toBe(true);
@@ -22,7 +26,7 @@ describe('createSandbox', () => {
   });
 
   it('lets the sandbox user write only to /workspace, its home and the tmpfs mounts', async () => {
-    const sandbox = await createSandbox({ image }, docker);
+    const sandbox = await createSandbox({ image, runtime }, docker);
     try {
       const touch = async (path: string) =>
         (await sandbox.exec(['sh', '-c', 'echo x > "$1"', 'sh', path])).exitCode;
@@ -38,13 +42,13 @@ describe('createSandbox', () => {
   });
 
   it('destroy is idempotent', async () => {
-    const sandbox = await createSandbox({ image }, docker);
+    const sandbox = await createSandbox({ image, runtime }, docker);
     await sandbox.destroy();
     await expect(sandbox.destroy()).resolves.toBeUndefined();
   });
 
   it('makes concurrent destroy calls wait for the same removal', async () => {
-    const sandbox = await createSandbox({ image }, docker);
+    const sandbox = await createSandbox({ image, runtime }, docker);
     await Promise.all([sandbox.destroy(), sandbox.destroy(), sandbox.destroy()]);
     await expect(docker.getContainer(sandbox.id).inspect()).rejects.toMatchObject({
       statusCode: 404,

@@ -11,6 +11,7 @@ import { buildImage, hasImage, listImages, removeImage } from '../src/image.ts';
 
 const docker = new Docker();
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const repo = 'tarebox-deps-test';
 let dir: string;
 let tar: string;
@@ -52,7 +53,7 @@ describe('buildImage', () => {
     expect(info.Config.Labels?.['tarebox.deps']).toBe('k1');
     expect(info.Config.User).toBe('1000:1000');
 
-    const sandbox = await createSandbox({ image: `${repo}:ok` }, docker);
+    const sandbox = await createSandbox({ image: `${repo}:ok`, runtime }, docker);
     try {
       const read = await sandbox.exec('cat /workspace/repo/node_modules/left-pad/index.js');
       expect(read.stdout).toBe('module.exports = 1;\n');
@@ -62,7 +63,7 @@ describe('buildImage', () => {
       await sandbox.destroy();
     }
 
-    const fresh = await createSandbox({ image: `${repo}:ok` }, docker);
+    const fresh = await createSandbox({ image: `${repo}:ok`, runtime }, docker);
     try {
       expect((await fresh.exec('cat /workspace/repo/node_modules/left-pad/index.js')).stdout).toBe(
         'module.exports = 1;\n',
@@ -117,7 +118,7 @@ describe('buildImage', () => {
     const [listed] = await listImages('tarebox.deps=k2', docker);
     expect(Date.now() - listed!.createdAt).toBeLessThan(10 * 60_000);
 
-    const sandbox = await createSandbox({ image: `${repo}:use` }, docker);
+    const sandbox = await createSandbox({ image: `${repo}:use`, runtime }, docker);
     try {
       expect(await removeImage(`${repo}:use`, docker)).toBe(false);
     } finally {

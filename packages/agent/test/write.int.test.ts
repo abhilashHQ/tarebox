@@ -9,6 +9,7 @@ import { parseToolCall } from '../src/tools/parse.ts';
 import type { ToolContext, ToolOutput } from '../src/types.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const root = '/workspace/repo';
 let sandbox: Sandbox;
 let fixture: string;
@@ -30,7 +31,7 @@ beforeAll(async () => {
   );
   await writeFile(join(fixture, 'run.sh'), '#!/bin/sh\necho v1\n');
   await chmod(join(fixture, 'run.sh'), 0o755);
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
   await sandbox.putFiles(fixture, root);
   ctx = createToolContext({ sandbox, root, testCommand: 'sh test.sh', testTimeoutMs: 10_000 });
 });

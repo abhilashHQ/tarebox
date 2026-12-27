@@ -14,6 +14,9 @@ x-llm: &llm
   GATEWAY_URLS: http://gateway:3002
   GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
 
+x-database: &database
+  DATABASE_URL: postgresql://tarebox:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/tarebox
+
 services:
   caddy:
     image: caddy:2.10-alpine
@@ -57,9 +60,8 @@ services:
       context: ../..
       dockerfile: apps/api/Dockerfile
     environment:
-      <<: *llm
+      <<: [*llm, *database]
       DEFAULT_TENANT_API_KEY: ${DEFAULT_TENANT_API_KEY:?set DEFAULT_TENANT_API_KEY}
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       REDIS_URL: redis://redis:6379
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_PATH: ${GITHUB_APP_ID:+/run/secrets/github-app}
@@ -68,6 +70,8 @@ services:
     secrets:
       - github-app
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       gateway:
@@ -82,17 +86,20 @@ services:
       context: ../..
       dockerfile: apps/gateway/Dockerfile
     environment:
+      <<: *database
       GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN}
       GATEWAY_LANES: ${GATEWAY_LANES:?set GATEWAY_LANES}
       GATEWAY_REPLICAS: ${GATEWAY_REPLICAS:-1}
       FAILOVER_CHAINS: ${FAILOVER_CHAINS:-}
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       KEY_ENCRYPTION_SECRET: ${KEY_ENCRYPTION_SECRET:-}
       OWN_KEY_CEILING: ${OWN_KEY_CEILING:-8}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     mem_limit: 256m
     restart: unless-stopped
     logging: *logging
@@ -103,12 +110,10 @@ services:
       context: ../..
       dockerfile: apps/worker/Dockerfile
     environment:
-      <<: *llm
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
-      DATABASE_URL_UNPOOLED: ${DATABASE_URL_UNPOOLED:-}
-      LISTEN_DATABASE_URL: ${LISTEN_DATABASE_URL:-}
+      <<: [*llm, *database]
       REDIS_URL: redis://redis:6379
       SANDBOX_IMAGE: ${SANDBOX_IMAGE:-ghcr.io/abhilashhq/tarebox-sandbox:latest}
+      SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:-runsc}
       WORKER_ID: ${WORKER_ID:-tarebox-vm}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       SESSION_SANDBOXES_MAX: ${SESSION_SANDBOXES_MAX:-2}
@@ -123,6 +128,8 @@ services:
     secrets:
       - github-app
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       gateway:
@@ -130,6 +137,40 @@ services:
     mem_limit: 768m
     stop_grace_period: 10m
     restart: unless-stopped
+    logging: *logging
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tarebox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: tarebox
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    # over TCP: the image's first start runs a temporary server that listens on the socket only
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'tarebox']
+      interval: 5s
+      timeout: 2s
+      retries: 20
+    mem_limit: 512m
+    stop_grace_period: 1m
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    image: ${TAREBOX_IMAGE:-ghcr.io/abhilashhq/tarebox}-api:${TAREBOX_TAG:-latest}
+    working_dir: /repo/packages/db
+    command: ['node', 'src/migrate.ts']
+    environment:
+      <<: *database
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    restart: 'no'
     logging: *logging
 
   redis:
@@ -158,5 +199,6 @@ secrets:
 volumes:
   caddy-data:
   caddy-config:
+  postgres-data:
   redis-data:
   installs:

@@ -9,11 +9,12 @@ fi
 
 DEPLOY_USER="${SUDO_USER:-ubuntu}"
 SWAP_SIZE="${SWAP_SIZE:-4G}"
+GVISOR=20261207
 export DEBIAN_FRONTEND=noninteractive
 
 echo "== packages"
 apt-get update -q
-apt-get install -y -q ca-certificates curl unattended-upgrades
+apt-get install -y -q bzip2 ca-certificates curl git openssl unattended-upgrades
 
 echo "== docker engine and compose plugin"
 if ! command -v docker >/dev/null; then
@@ -40,6 +41,23 @@ fi
 systemctl enable --now docker
 usermod -aG docker "$DEPLOY_USER"
 
+echo "== gvisor ($GVISOR)"
+if ! runsc --version 2>/dev/null | grep -q "$GVISOR"; then
+  tmp=$(mktemp -d)
+  for file in gvisor.tar.bz2 gvisor.tar.bz2.sha512; do
+    curl -fsSL "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$(uname -m)/$file" -o "$tmp/$file"
+  done
+  (cd "$tmp" && sha512sum -c gvisor.tar.bz2.sha512)
+  # runsc loads its helpers from gvisor-bin/ next to it, so the tarball's layout is kept
+  tar -xjf "$tmp/gvisor.tar.bz2" -C /usr/local/bin --no-same-owner
+  rm -r "$tmp"
+fi
+if ! docker info --format '{{json .Runtimes}}' | grep -q '"runsc"'; then
+  /usr/local/bin/runsc install
+  systemctl restart docker
+fi
+docker run --rm --runtime=runsc --network none busybox:1.37 true
+
 echo "== swap ($SWAP_SIZE)"
 if ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
   fallocate -l "$SWAP_SIZE" /swapfile
@@ -63,5 +81,3 @@ install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_USER" /opt/tarebox
 
 echo
 echo "done. log out and back in so '$DEPLOY_USER' can use docker without sudo."
-echo "put this in /opt/tarebox/.env:"
-echo "DOCKER_GID=$(getent group docker | cut -d: -f3)"

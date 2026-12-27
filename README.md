@@ -174,6 +174,7 @@ reservations against per-tenant daily budgets.
 | `infra/aws`             | Terraform: control box, spot group, ECR, the FIS drill, budget alarm.                    |
 | `infra/observability`   | Collector, Tempo, Prometheus and Grafana for local runs.                                 |
 | `infra/deploy`          | Single-VM production stack behind Caddy.                                                 |
+| `infra/server`          | Terraform for the server that stack runs on.                                             |
 
 Postgres is the source of truth: runs, journal, scheduler state, ledger. Redis is transport: live
 streams, drain keys and the publish queue. TypeScript in a pnpm and Turborepo monorepo.

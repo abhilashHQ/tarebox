@@ -1,228 +1,140 @@
 # Deploying Tarebox
 
-Tarebox runs on one AWS EC2 instance with Docker Compose: Caddy, web, api, worker and Redis, with
-Postgres on Neon ([ADR 0012](decisions/0012-single-vm-deployment.md),
-[ADR 0013](decisions/0013-hosting-on-aws-ec2.md)). The stack itself is described in
-[`infra/deploy`](../infra/deploy). This page is the runbook: set up the account, launch the
-instance, prepare it, configure Tarebox and start it.
+Tarebox runs on one AWS server with Docker Compose: Caddy, web, api, the LLM gateway, worker, Redis
+and Postgres ([ADR 0012](decisions/0012-single-vm-deployment.md),
+[ADR 0022](decisions/0022-one-server-with-its-own-database.md)). [`infra/server`](../infra/server)
+is the Terraform for the server, [`infra/deploy`](../infra/deploy) is the stack that runs on it. This
+page is the runbook.
 
-Throughout, replace `<domain>` with the hostname Tarebox will serve (for example
-`tarebox.example.com`), `<ip>` with the instance's Elastic IP and `<instance-id>` with its id
-(`i-...`). The commands use `ap-southeast-2`; any region works, as long as every EC2 resource
-(instance, Elastic IP, security group) is created in the same one. To open the console in a
-specific region, put it in the URL
-(`https://ap-southeast-2.console.aws.amazon.com/ec2/home?region=ap-southeast-2`).
+`<domain>` is the hostname Tarebox will serve, for example `app.example.com`. `<ip>` and
+`<instance-id>` come from Terraform's output.
 
-## 1. Set up the account
+## 1. Before you start
 
-1. **Protect the root user:** account menu → Security credentials → assign an MFA device. Use the
-   root user only for billing and account settings from here on.
-2. **Create your everyday login** with IAM Identity Center: enable it in `ap-southeast-2`, add a user
-   for yourself, create a permission set from the `AdministratorAccess` policy, and assign that
-   user and permission set to the account. Sign in through the AWS access portal URL Identity
-   Center shows, and set up MFA when asked.
-3. **Set a budget:** Billing and Cost Management → Budgets → Create budget → a monthly cost
-   budget with email alerts at 50%, 80% and 100% of actual cost. If the account has promotional
-   credits, untick **Credits** under the advanced options, so the budget tracks usage before
-   credits are applied instead of reading zero.
+- An AWS account with MFA on the root user, an everyday login that isn't root, and a monthly budget
+  with email alerts. If the account runs on credits, leave credits out of the budget, or it reads
+  zero while they drain.
+- Terraform 1.10 or newer, the AWS CLI, and its
+  [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+- A domain whose DNS you can edit.
+- The commit you want to run is on `main` with its CI finished, because the server pulls `main` and
+  the images CI published.
 
-## 2. Launch the instance
+## 2. Create the server
 
-**Create the instance role** first. IAM → Roles → Create role → trusted entity **AWS service**,
-use case **EC2** → attach the `AmazonSSMManagedInstanceCore` policy → name it `tarebox-ec2-ssm`. This
-lets Session Manager reach the instance, so it needs no SSH key or open port.
-
-Then EC2 → Instances → **Launch instances**:
-
-| Setting                         | Value                                                       |
-| ------------------------------- | ----------------------------------------------------------- |
-| Name                            | `tarebox`                                                   |
-| Image                           | Ubuntu Server 24.04 LTS (HVM), SSD, 64-bit (x86)            |
-| Instance type                   | `m7i-flex.large` (2 vCPU, 8 GiB)                            |
-| Key pair                        | Create new key pair: `tarebox`, ED25519, `.pem`             |
-| Network                         | default VPC, a public subnet, auto-assign public IP enabled |
-| Firewall                        | create a security group `tarebox-web` (rules below)         |
-| Storage                         | 40 GiB, gp3                                                 |
-| Advanced → IAM instance profile | `tarebox-ec2-ssm` (optional fallback, see step 4)           |
-| Advanced → Metadata version     | V2 only (token required), the default                       |
-
-Security group `tarebox-web`, inbound rules (outbound stays "all traffic"):
-
-| Type   | Protocol | Port | Source                 | Purpose                                |
-| ------ | -------- | ---- | ---------------------- | -------------------------------------- |
-| SSH    | TCP      | 22   | My IP (`x.x.x.x/32`)   | SSH for you only                       |
-| HTTPS  | TCP      | 443  | `0.0.0.0/0` and `::/0` | HTTPS                                  |
-| Custom | UDP      | 443  | `0.0.0.0/0` and `::/0` | HTTP/3                                 |
-| HTTP   | TCP      | 80   | `0.0.0.0/0` and `::/0` | Let's Encrypt challenges and redirects |
-
-SSH is open to your IP only ([ADR 0013](decisions/0013-hosting-on-aws-ec2.md)); never to
-`0.0.0.0/0`.
-Never add 3000, 3001 or 6379: those services are reachable only
-inside Docker.
-
-The browser downloads `tarebox.pem` once. Keep it on your machine, out of any repository, where SSH
-accepts it (in WSL, not on the Windows drive):
+This is the step that starts costing money: about $43 a month always on, about $7 stopped, before tax
+(prices in ADR 0022).
 
 ```bash
-mkdir -p ~/.ssh && mv /mnt/c/Users/<you>/Downloads/tarebox.pem ~/.ssh/ && chmod 400 ~/.ssh/tarebox.pem
+terraform -chdir=infra/server init
+terraform -chdir=infra/server apply
 ```
 
-**Give it a fixed address:** EC2 → Elastic IPs → Allocate → then Actions → Associate with the
-`tarebox` instance. That address is `<ip>`; it stays the same when the instance is stopped and
-started.
+It prints `ip`, `instance_id` and `connect`. Terraform keeps its state in `infra/server`, on your
+machine and out of git. Run it from the same checkout every time and keep that file.
+
+The server sets itself up on first boot (`init.sh`): system updates, this repository's `infra/deploy`
+folder in `/opt/tarebox`, then `bootstrap.sh` (Docker, gVisor, 4 GB of swap, security updates) and
+`init-env.sh`, which writes `.env` with the secrets it can generate. It may restart once at the end.
 
 ## 3. Point DNS at it
 
-At your DNS provider, add an `A` record for `<domain>` pointing to `<ip>` (TTL 300). Do this
-before the first start: Caddy asks Let's Encrypt for a certificate as soon as it starts, and that
-needs the name to resolve to the instance.
+Add an `A` record for `<domain>` pointing to `<ip>` (TTL 300) before the first start: Caddy asks Let's
+Encrypt for a certificate as soon as it starts, and that needs the name to resolve to the server.
 
 ```bash
-dig +short <domain>    # should print <ip>
+nslookup <domain>    # should print <ip>
 ```
 
-## 4. Connect and prepare the instance
+## 4. Connect
 
-Connect over SSH as `ubuntu` (uid 1000, the same as the containers' `node` user):
+There is no SSH. Run the `connect` command Terraform printed, or use EC2 → Connect → Session Manager in
+the console, then become the user that owns the stack:
 
 ```bash
-ssh -i ~/.ssh/tarebox.pem ubuntu@<ip>
+sudo su - ubuntu
+cloud-init status --wait                  # done, once the first boot has finished
+cd /opt/tarebox/infra/deploy
+docker info --format '{{json .Runtimes}}' | grep -o runsc | head -1    # runsc
 ```
 
-A timeout means the SSH rule doesn't match your current IP (home IPs change; set the rule to "My
-IP" again). If the instance has the `tarebox-ec2-ssm` role, EC2 → Connect → Session Manager works
-regardless: sessions start as `ssm-user`, so run `sudo su - ubuntu` first.
+If `cloud-init` says `error`, the reason is at the end of `/var/log/cloud-init-output.log`. Both scripts
+are safe to run again: `sudo bash bootstrap.sh`, then `bash init-env.sh`.
 
-Fetch Tarebox's deploy folder:
+Check that a container can't get a token for the instance's metadata, which every read of it needs.
+This should time out:
 
 ```bash
-sudo install -d -o ubuntu -g ubuntu /opt/tarebox
-git clone --filter=blob:none --no-checkout https://github.com/abhilashHQ/vouch.git /opt/tarebox
-cd /opt/tarebox
-git sparse-checkout set --no-cone '/infra/deploy/'
-git checkout main
-find . -path ./.git -prune -o -type f -print    # only infra/deploy/*
+docker run --rm curlimages/curl -sS -m 3 -X PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60'
 ```
-
-The instance runs images, not source code, so it keeps only the `infra/deploy` folder: a sparse
-checkout, which still updates with `git pull`. `--filter=blob:none` skips downloading everything
-else, and the `--no-cone` pattern limits the working tree to exactly that folder. The `build:`
-sections in `compose.yml` refer to the rest of the repository, so the instance can't build images;
-it only pulls them. To build there in an emergency, widen the checkout with
-`git sparse-checkout disable` (and set it back afterwards).
-
-Then prepare the machine:
-
-```bash
-sudo bash /opt/tarebox/infra/deploy/bootstrap.sh
-exit                                  # log out, then in again so the docker group applies
-ssh -i ~/.ssh/tarebox.pem ubuntu@<ip>
-docker ps                             # works without sudo
-sudo apt-get update && sudo apt-get upgrade -y && sudo reboot   # apply pending updates once
-```
-
-`bootstrap.sh` installs Docker Engine and the Compose plugin from Docker's repository, sets log
-rotation and `live-restore`, adds a 4 GB swap file (sandboxes run with swap off; swap is for host
-processes), enables unattended security upgrades, adds `ubuntu` to the `docker` group and creates
-`/opt/tarebox`. It prints `DOCKER_GID=...` for the next step. It is safe to run again.
 
 ## 5. Configure Tarebox
 
-Make the secrets on your own machine, not on the instance:
+Make the sign-in password's hash on your own machine. Use a long random password from a password
+manager; the server only ever stores the hash.
 
 ```bash
-pnpm --filter @tarebox/web auth:hash    # prints TAREBOX_PASSWORD_HASH=scrypt:...
-openssl rand -base64 32              # SESSION_SECRET
-node -e "console.log('pk_' + require('node:crypto').randomBytes(32).toString('base64url'))"  # DEFAULT_TENANT_API_KEY
+corepack pnpm --filter @tarebox/web auth:hash    # prints TAREBOX_PASSWORD_HASH=scrypt:...
 ```
 
-Choose a long, random password and keep it in a password manager; the hash is all the server
-stores.
+On the server, `nano .env` and set:
 
-On the instance, as `ubuntu`:
+| Variable                       | Value                                               |
+| ------------------------------ | --------------------------------------------------- |
+| `TAREBOX_DOMAIN`               | `<domain>`                                          |
+| `TAREBOX_PASSWORD_HASH`        | from above                                          |
+| `GEMINI_API_KEY`               | the key for the default model                       |
+| `LLM_PROVIDER`, `LLM_MODEL`    | only to change the default model                    |
+| `GATEWAY_LANES`                | one lane per provider key, if you use more than one |
+| `GITHUB_APP_ID`                | the GitHub App's id; empty turns publishing off     |
+| `GITHUB_APP_CLIENT_SECRET`     | turns on Connect GitHub in Settings                 |
+| `TAREBOX_TAG`, `SANDBOX_IMAGE` | only to pin a version: a commit sha, not `latest`   |
+
+`init-env.sh` has already set `DOCKER_GID`, `POSTGRES_PASSWORD`, `SESSION_SECRET`,
+`DEFAULT_TENANT_API_KEY`, `GATEWAY_TOKEN` and `KEY_ENCRYPTION_SECRET`. Leave `POSTGRES_PASSWORD` alone
+after the first start: Postgres only reads it when it creates the database.
+
+The GitHub App's private key goes in `github-app.pem`, which `init-env.sh` left empty next to `.env`.
+Paste it in, then press Enter and Ctrl+D. Without a GitHub App, leave the file empty.
 
 ```bash
-cd /opt/tarebox/infra/deploy
-cp .env.example .env && chmod 600 .env
-nano .env
+cat > github-app.pem
 ```
 
-| Variable                                  | Value                                                    |
-| ----------------------------------------- | -------------------------------------------------------- |
-| `TAREBOX_DOMAIN`                          | `<domain>`                                               |
-| `TAREBOX_IMAGE`, `TAREBOX_TAG`            | `ghcr.io/abhilashhq/tarebox`, `latest` (or a commit sha) |
-| `SANDBOX_IMAGE`                           | `ghcr.io/abhilashhq/tarebox-sandbox:latest`              |
-| `DOCKER_GID`                              | from `bootstrap.sh`                                      |
-| `TAREBOX_PASSWORD_HASH`, `SESSION_SECRET` | from above                                               |
-| `DEFAULT_TENANT_API_KEY`                  | generated above, shared only by the API and web server   |
-| `DATABASE_URL`                            | Neon's pooled connection string                          |
-| `DATABASE_URL_UNPOOLED`                   | Neon's direct connection string, for the worker's LISTEN |
-| `LLM_PROVIDER`, `LLM_MODEL`, a key        | the default model and its API key                        |
-| `GITHUB_APP_ID`                           | the GitHub App's id (empty disables publishing)          |
-| `GITHUB_APP_PRIVATE_KEY_FILE`             | `./github-app.pem`                                       |
-| `GITHUB_APP_CLIENT_SECRET`                | turns on Connect GitHub in Settings                      |
-| `KEY_ENCRYPTION_SECRET`                   | turns on API keys in Settings (`openssl rand -hex 32`)   |
+**Copy `.env` into your password manager.** `KEY_ENCRYPTION_SECRET` opens the provider keys people save
+in Settings ([ADR 0021](decisions/0021-workspace-provider-keys.md)); if it is lost or changed, those
+keys have to be added again. The daily snapshot has a copy, but only for 7 days.
 
-The worker wakes on a Postgres `LISTEN`, which needs a direct session. Neon's pooler is PgBouncer
-in transaction mode and drops the subscription, so the worker refuses to start when `DATABASE_URL`
-is a `-pooler` host and `DATABASE_URL_UNPOOLED` is empty.
-
-For an upgrade, stop the API and workers before applying migrations 0016 and 0017.
-The API registers the hash of the web key for the default tenant on startup.
-Keep the raw key in the server environment. Revoked keys stay revoked after a restart.
-
-Back up `KEY_ENCRYPTION_SECRET` with the password. It opens the API keys saved in Settings
-([ADR 0021](decisions/0021-workspace-provider-keys.md)), so if it is lost or changed they have to be
-added again.
-
-Private repositories and publishing need a connected GitHub account. Add
-`https://<domain>/github/callback` as a callback URL and `https://<domain>/github/setup` as the setup
-URL in the App's settings, then use **Connect GitHub** in Tarebox's settings. Organizations can't be
-connected there yet ([ADR 0020](decisions/0020-connecting-github-accounts.md)), so bind those by
-hand with the installation's id. Run the admin commands from the repository root with
-`DATABASE_URL` set. Save the key immediately since the CLI prints it once.
+In the GitHub App's settings, add `https://<domain>/github/callback` as a callback URL and
+`https://<domain>/github/setup` as the setup URL, then use **Connect GitHub** in Tarebox's settings.
+Organizations can't be connected there yet
+([ADR 0020](decisions/0020-connecting-github-accounts.md)), so bind those by hand with the
+installation's id. The tenant commands run on the server, once the stack is up. `key` prints the new
+key once, so save it right away.
 
 ```bash
-corepack pnpm --filter @tarebox/api exec node scripts/tenant.ts bind default 123456
-corepack pnpm --filter @tarebox/api exec node scripts/tenant.ts create acme --weight 2
-corepack pnpm --filter @tarebox/api exec node scripts/tenant.ts key acme --name ci
-corepack pnpm --filter @tarebox/api exec node scripts/tenant.ts list
+docker compose exec api node scripts/tenant.ts bind default 123456
+docker compose exec api node scripts/tenant.ts create acme --weight 2
+docker compose exec api node scripts/tenant.ts key acme --name ci
+docker compose exec api node scripts/tenant.ts list
 ```
-
-The GitHub App key goes next to it. From your machine:
-
-```bash
-scp -i ~/.ssh/tarebox.pem ~/.config/tarebox/github-app.pem ubuntu@<ip>:/opt/tarebox/infra/deploy/github-app.pem
-```
-
-Then on the instance, `chmod 400 github-app.pem`.
-
-Keep a copy of `.env` in your password manager: it is the only thing on the instance that can't
-be recreated from the repository. The database is on Neon, Redis only holds queues and live
-streams (runs are requeued from Postgres on start), and the install cache rebuilds itself.
-
-Check the migrations are applied to the Neon database from your machine (`pnpm db:migrate`); the
-containers don't migrate on start.
 
 ## 6. Start it
 
-CI builds the images on every push to `main` once the checks pass, and publishes them to GitHub's
-container registry as `ghcr.io/abhilashhq/tarebox-{web,api,gateway,worker,sandbox}`, tagged `latest` and with
-the full commit sha. The first time, make the five packages public (GitHub → your profile →
-Packages → each package → Package settings → Change visibility); they contain no secrets. To keep
-them private instead, log the instance in once with a token that has only `read:packages`:
-`docker login ghcr.io -u abhilash2429`.
+CI builds the images on every push to `main` once the checks pass, and publishes them as
+`ghcr.io/abhilashhq/tarebox-{web,api,gateway,worker,sandbox}`, tagged `latest` and with the full commit
+sha. They are public, so the server needs no login.
 
 ```bash
-cd /opt/tarebox/infra/deploy
-docker compose --profile image pull sandbox
-docker compose pull
+docker compose --profile image pull
 docker compose up -d
-docker compose ps
+docker compose ps -a
 ```
 
-All services should be `running`, and web and api `healthy`. Then open `https://<domain>`, sign
-in, and send an Ask-mode question about a public repository to check the whole path.
+`migrate` should be `Exited (0)` and everything else running, with web, api and the gateway healthy.
+Then open `https://<domain>`, sign in, and send a question about a public repository to check the whole
+path.
 
 ```bash
 curl -s https://<domain>/healthz           # {"ok":true}
@@ -232,41 +144,61 @@ docker compose logs -f worker              # each turn's steps and timings
 
 ## Operating
 
-| Task                | Command                                                                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Connect             | `ssh -i ~/.ssh/tarebox.pem ubuntu@<ip>`; if the IP rule is stale, EC2 → Connect → Session Manager                                              |
-| Logs                | `docker compose logs -f --tail 100 <service>`                                                                                                  |
-| Deploy the latest   | `cd /opt/tarebox && git pull && cd infra/deploy && docker compose --profile image pull sandbox && docker compose pull && docker compose up -d` |
-| Pin or roll back    | set `TAREBOX_TAG` (and the sandbox tag) to a commit sha, then `docker compose pull && docker compose up -d`                                    |
-| Restart one service | `docker compose restart <service>`                                                                                                             |
-| Resource use        | `docker stats`, `free -h`, `docker system df`                                                                                                  |
-| Stop, keep data     | `docker compose stop`                                                                                                                          |
-| Pause to save cost  | `aws ec2 stop-instances --instance-ids <instance-id>`, later `aws ec2 start-instances --instance-ids <instance-id>` (or the console)           |
-| Sign out everywhere | change `SESSION_SECRET`, then `docker compose up -d web`                                                                                       |
-| Change the password | new `TAREBOX_PASSWORD_HASH`, then `docker compose up -d web`                                                                                   |
-| Costs so far        | Billing and Cost Management → Bills, or Cost Explorer                                                                                          |
+| Task                | Command                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| Logs                | `docker compose logs -f --tail 100 <service>`                                              |
+| Deploy the latest   | `git pull && docker compose --profile image pull && docker compose up -d`                  |
+| Pin or roll back    | set `TAREBOX_TAG` and the sandbox image's tag to a commit sha, then the same two commands  |
+| Restart one service | `docker compose restart <service>`                                                         |
+| Resource use        | `docker stats`, `free -h`, `docker system df`                                              |
+| Database shell      | `docker compose exec postgres psql -U tarebox`                                             |
+| Sign out everywhere | change `SESSION_SECRET`, then `docker compose up -d web`                                   |
+| Change the password | new `TAREBOX_PASSWORD_HASH`, then `docker compose up -d web`                               |
+| Pause to save cost  | `aws ec2 stop-instances --instance-ids <instance-id>`, later `aws ec2 start-instances ...` |
+| Resize              | `terraform apply -var instance_type=...`, which stops and starts the server                |
 
-Wait for the commit's CI run to finish before deploying it: `latest` moves only once its images
-are published. `git pull` updates only `infra/deploy` (`compose.yml`, the `Caddyfile`); the images
-bring everything else. Run `docker image prune -f` now and then to drop old image layers.
+The `docker compose` and `git` commands run in `/opt/tarebox/infra/deploy`. `git pull` updates only that
+folder; the images bring everything else. `up -d` applies new migrations before it replaces the
+services. A rollback doesn't undo a migration. Run `docker image prune -f` now and then to drop old
+image layers.
 
-A redeploy waits up to 10 minutes for active turns to finish (`stop_grace_period`). The stack
-starts again by itself when the instance starts (`restart: unless-stopped`). A stopped instance
-costs only its volume and Elastic IP, and keeps the IP, so DNS stays valid.
+A redeploy waits up to 10 minutes for active turns to finish (`stop_grace_period`). The stack starts
+again by itself when the server does (`restart: unless-stopped`). A stopped server keeps its disk and IP,
+so DNS stays valid.
+
+## Backups
+
+A snapshot of the whole disk is taken every day around 02:00 IST and kept for 7 days, also while the
+server is stopped.
+
+```bash
+aws ec2 describe-snapshots --owner-ids self --filters Name=tag:backup,Values=tarebox-daily \
+  --query 'sort_by(Snapshots,&StartTime)[].[SnapshotId,StartTime,State]' --output table
+```
+
+To go back to one, replace the server's disk with it. The server has to be running and restarts by itself.
+Everything written since the snapshot is gone from it. The old disk is kept, detached and still billed,
+until you delete it. Only snapshots of this server's own disk work, not copies of them.
+
+```bash
+aws ec2 create-replace-root-volume-task --instance-id <instance-id> --snapshot-id <snapshot-id>
+```
+
+Afterwards, check that the new disk has the tag `backup=tarebox-daily`, or it won't be backed up.
 
 ## Troubleshooting
 
-- **SSH times out:** your IP changed; EC2 → Security Groups → `tarebox-web` → edit the SSH rule's
-  source to My IP. A VPN changes your IP too.
-- **Session Manager can't connect:** the instance has no IAM role, or no route to the internet (it
-  needs outbound HTTPS to reach the SSM service); check the role, the public IP and the subnet's
-  route to an internet gateway.
+- **Session Manager can't connect:** the first boot hasn't finished, the server is stopped, or it has
+  no way out to the internet. EC2 → Monitor and troubleshoot → Get system log shows the boot output.
 - **No certificate / browser warning:** DNS doesn't resolve to the Elastic IP yet, or port 80 is
   closed in the security group; `docker compose logs caddy` shows the ACME error. Caddy retries on
   its own.
 - **502 from Caddy:** web isn't healthy; `docker compose ps` and `docker compose logs web`.
 - **Sign-in says it isn't configured:** `TAREBOX_PASSWORD_HASH` or `SESSION_SECRET` is empty, or the
   secret is shorter than 32 characters.
+- **The api, gateway and worker don't start:** a migration failed; `docker compose logs migrate`.
+- **Every repository turn fails with an unknown runtime `runsc`:** gVisor isn't registered with Docker;
+  run `sudo bash bootstrap.sh` again.
 - **Turns fail with `setup_failed` or are killed:** memory or disk; `docker stats` while a turn
   runs, `df -h`. Lower `WORKER_CONCURRENCY` and `SESSION_SANDBOXES_MAX` to 1 if memory is tight.
 - **Worker can't reach Docker** (`EACCES /var/run/docker.sock`): `DOCKER_GID` doesn't match
@@ -275,4 +207,4 @@ costs only its volume and Elastic IP, and keeps the IP, so DNS stays valid.
   App can't see that repository, or the key file isn't
   readable by uid 1000 (`ls -ln github-app.pem` should show 1000; `sudo chown 1000:1000` if not).
 - **The instance type isn't offered:** some accounts and regions restrict instance types; any x86
-  type with 2 vCPU and 8 GiB (`t3.large`, `m7i.large`) runs the same stack.
+  type with 2 vCPU and 8 GiB (`t3.large`, `m7i-flex.large`) runs the same stack.

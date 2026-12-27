@@ -24,6 +24,7 @@ import type { WorkerDeps } from '../src/types.ts';
 const fixture = fileURLToPath(new URL('./fixtures/with-deps', import.meta.url));
 const bunFixture = fileURLToPath(new URL('./fixtures/bun-workspace', import.meta.url));
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const dirs: string[] = [];
 let db: TestDb;
 
@@ -66,6 +67,7 @@ function run(
         db,
         workerId: 'setup-test',
         sandboxImage: image,
+        sandboxRuntime: runtime,
         createLLM: () => createMockProvider(script),
         allowFileRepos: true,
         watchIntervalMs: 200,
@@ -259,6 +261,7 @@ describe('setup phase', () => {
           db,
           workerId: 'setup-test',
           sandboxImage: image,
+          sandboxRuntime: runtime,
           createLLM: () => createMockProvider(script),
           allowFileRepos: true,
           watchIntervalMs: 200,
@@ -313,6 +316,7 @@ describe('setup phase', () => {
           db,
           workerId: 'setup-test',
           sandboxImage: image,
+          sandboxRuntime: runtime,
           createLLM: () => createMockProvider(script),
           allowFileRepos: true,
           watchIntervalMs: 200,
