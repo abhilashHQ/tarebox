@@ -91,6 +91,7 @@ jobs:
             -e 's|^LLM_PROVIDER=.*|LLM_PROVIDER=mock|' -e 's|^LLM_MODEL=.*|LLM_MODEL=mock|' \
             -e 's|^GATEWAY_LANES=.*|GATEWAY_LANES=[{"provider":"mock","ceiling":8}]|' .env
       - run: docker compose build api gateway web worker
+      - run: sudo ss -Hlntup '( sport = :80 or sport = :443 )'
       - run: docker compose up -d
       - run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/healthz
       - name: the worker is up and the database is migrated
