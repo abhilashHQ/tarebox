@@ -9,6 +9,7 @@ import type { Sandbox } from '../src/types.ts';
 
 const run = promisify(execFile);
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 let sandbox: Sandbox;
 let repo: string;
 
@@ -21,7 +22,7 @@ beforeAll(async () => {
   await writeFile(join(repo, 'run.sh'), '#!/bin/sh\necho ran\n');
   await chmod(join(repo, 'run.sh'), 0o755);
   await writeFile(join(repo, 'node_modules', 'big.js'), 'skip me\n');
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
 });
 
 afterAll(async () => {
@@ -74,7 +75,7 @@ describe('putFiles', () => {
   it('fails cleanly when the target filesystem is full', async () => {
     const big = await mkdtemp(join(tmpdir(), 'tarebox-big-'));
     await writeFile(join(big, 'blob.bin'), Buffer.alloc(3 * 1024 * 1024, 1));
-    const tiny = await createSandbox({ image, limits: { tmpMb: 1 } });
+    const tiny = await createSandbox({ image, runtime, limits: { tmpMb: 1 } });
     try {
       await expect(tiny.putFiles(big, '/tmp/in')).rejects.toThrow(
         /copying .* failed: tar: .*Wrote only/,

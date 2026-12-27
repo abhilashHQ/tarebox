@@ -4,10 +4,11 @@ import { createSandbox, imageId } from '../src/docker.ts';
 import type { Sandbox } from '../src/types.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 let sandbox: Sandbox;
 
 beforeAll(async () => {
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
 });
 
 afterAll(async () => {

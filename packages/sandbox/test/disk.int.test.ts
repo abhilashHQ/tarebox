@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSandbox } from '../src/docker.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 
 const until = async (check: () => boolean, ms = 10_000) => {
   const end = Date.now() + ms;
@@ -13,6 +14,7 @@ describe('disk watchdog', () => {
     const killed: string[] = [];
     const sandbox = await createSandbox({
       image,
+      runtime,
       limits: { workspaceMb: 5 },
       diskCheckMs: 200,
       onKilled: (reason) => killed.push(reason),
@@ -33,6 +35,7 @@ describe('disk watchdog', () => {
     const killed: string[] = [];
     const sandbox = await createSandbox({
       image,
+      runtime,
       limits: { workspaceMb: 50 },
       diskCheckMs: 100,
       onKilled: (reason) => killed.push(reason),

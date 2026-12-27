@@ -6,6 +6,7 @@ import { runAgent } from '../src/loop.ts';
 import { createToolContext } from '../src/tools/execute.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const fixture = fileURLToPath(new URL('../fixtures/add-bug', import.meta.url));
 const root = '/workspace/repo';
 let sandbox: Sandbox;
@@ -18,7 +19,7 @@ const say = (text: string): { content: ContentBlock[] } => ({
 });
 
 beforeAll(async () => {
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
   await sandbox.putFiles(fixture, root);
 });
 

@@ -52,9 +52,61 @@ jobs:
       - run: docker compose -f infra/compose.yml exec -T redis redis-cli config get maxmemory-policy | grep -q noeviction
       - run: pnpm --filter @tarebox/queue test:integration
 
+  # The server's sandboxes run on gVisor (ADR 0022), so the same tests run there too, on a machine
+  # set up by the script that sets up the server.
+  gvisor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: sudo SWAP_SIZE=1G bash infra/deploy/bootstrap.sh
+      - run: pnpm install --frozen-lockfile
+      - run: docker build -t tarebox-sandbox:dev infra/sandbox
+      - run: pnpm --filter @tarebox/sandbox test:integration
+        env: { SANDBOX_RUNTIME: runsc }
+      - run: pnpm --filter @tarebox/agent test:integration
+        if: '!cancelled()'
+        env: { SANDBOX_RUNTIME: runsc }
+      - run: pnpm --filter @tarebox/worker test:integration
+        if: '!cancelled()'
+        env: { SANDBOX_RUNTIME: runsc }
+
+  deploy-stack:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: infra/deploy
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo SWAP_SIZE=1G bash bootstrap.sh
+      - run: bash init-env.sh
+      - name: point it at localhost and the mock model
+        run: |
+          sed -i -e 's|^TAREBOX_DOMAIN=.*|TAREBOX_DOMAIN=localhost|' \
+            -e 's|^TAREBOX_PASSWORD_HASH=.*|TAREBOX_PASSWORD_HASH=ci|' \
+            -e 's|^LLM_PROVIDER=.*|LLM_PROVIDER=mock|' -e 's|^LLM_MODEL=.*|LLM_MODEL=mock|' \
+            -e 's|^GATEWAY_LANES=.*|GATEWAY_LANES=[{"provider":"mock","ceiling":8}]|' .env
+      - run: docker compose build api gateway web worker
+      - run: docker compose up -d
+      - run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/healthz
+      - name: the worker is up and the database is migrated
+        run: |
+          timeout 60 sh -c 'until docker compose logs worker | grep -q " ready "; do sleep 1; done'
+          docker compose exec -T api node scripts/tenant.ts list
+      - name: a second start migrates again and keeps the data
+        run: |
+          docker compose up -d --force-recreate postgres migrate api
+          docker compose exec -T api node scripts/tenant.ts list | grep default
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --tail 60
+
   images:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, infra]
+    needs: [check, infra, gvisor, deploy-stack]
     runs-on: ubuntu-latest
     permissions:
       contents: read

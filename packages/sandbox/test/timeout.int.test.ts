@@ -3,11 +3,12 @@ import { createSandbox } from '../src/docker.ts';
 import type { Sandbox } from '../src/types.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const countSleeps = `for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -c '^sleep 100' || true`;
 let sandbox: Sandbox;
 
 beforeAll(async () => {
-  sandbox = await createSandbox({ image });
+  sandbox = await createSandbox({ image, runtime });
 });
 
 afterAll(async () => {
@@ -54,7 +55,7 @@ describe('escaped processes', () => {
 
 describe('host backstop', () => {
   it('kills the sandbox when the in-sandbox timeout is disabled', async () => {
-    const box = await createSandbox({ image });
+    const box = await createSandbox({ image, runtime });
     try {
       const res = await box.exec('kill -STOP $PPID; sleep 100', { timeoutMs: 500 });
       expect(res).toMatchObject({ exitCode: 137, timedOut: true });

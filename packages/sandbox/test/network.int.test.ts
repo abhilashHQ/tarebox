@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createSandbox } from '../src/docker.ts';
 
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
+const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 const reach = `node -e "fetch('https://registry.npmjs.org/').then(r => console.log(r.status), e => { console.log('blocked'); process.exit(7) })"`;
 const countSleeps = `for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -c '^sleep 300' || true`;
 
 describe('setup network', () => {
   it('has no network by default', async () => {
-    const box = await createSandbox({ image });
+    const box = await createSandbox({ image, runtime });
     try {
       expect((await box.exec(reach, { timeoutMs: 20_000 })).exitCode).toBe(7);
     } finally {
@@ -16,7 +17,7 @@ describe('setup network', () => {
   });
 
   it('reaches the registry during setup, then loses the network for good', async () => {
-    const box = await createSandbox({ image, network: 'bridge' });
+    const box = await createSandbox({ image, runtime, network: 'bridge' });
     try {
       const online = await box.exec(reach, { timeoutMs: 30_000 });
       expect(online).toMatchObject({ exitCode: 0, stdout: '200\n' });
@@ -35,7 +36,7 @@ describe('setup network', () => {
   });
 
   it('can rejoin the network after setup and leave it again', async () => {
-    const box = await createSandbox({ image, network: 'bridge' });
+    const box = await createSandbox({ image, runtime, network: 'bridge' });
     try {
       await box.disconnectNetwork();
       await box.connectNetwork();
@@ -48,7 +49,7 @@ describe('setup network', () => {
   });
 
   it('refuses to connect a sandbox created offline', async () => {
-    const box = await createSandbox({ image });
+    const box = await createSandbox({ image, runtime });
     try {
       await expect(box.connectNetwork()).rejects.toThrow(/without a network/);
     } finally {
@@ -57,7 +58,7 @@ describe('setup network', () => {
   });
 
   it('can disconnect twice without failing', async () => {
-    const box = await createSandbox({ image, network: 'bridge' });
+    const box = await createSandbox({ image, runtime, network: 'bridge' });
     try {
       await box.disconnectNetwork();
       await expect(box.disconnectNetwork()).resolves.toBeUndefined();
