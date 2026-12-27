@@ -532,6 +532,8 @@ describe('conversations', () => {
   });
 
   it('stops a run that fills the disk and says why', async () => {
+    // gVisor's limit works in whole GiB, so it takes more to go over it
+    const [bytes, limitMb] = runtime === 'runsc' ? [1_300_000_000, 1024] : [20_000_000, 5];
     const { run } = await createSession(
       db,
       { mode: 'auto', repoUrl, message: 'Make a big file.' },
@@ -539,7 +541,7 @@ describe('conversations', () => {
     );
     const llm = createMockProvider([
       call('run_command', {
-        command: 'head -c 20000000 /dev/urandom > big.bin && sleep 30',
+        command: `head -c ${bytes} /dev/zero > big.bin && sleep 30`,
         timeout_sec: 60,
       }),
       say('never reached'),
@@ -547,13 +549,15 @@ describe('conversations', () => {
     const lines: string[] = [];
 
     await runNext(
-      deps(llm, { diskLimitMb: 5, diskCheckMs: 200, log: (l) => lines.push(l) }),
+      deps(llm, { diskLimitMb: limitMb, diskCheckMs: 200, log: (l) => lines.push(l) }),
       run.id,
     );
     const done = await getRunGlobal(db, run.id);
     expect(done).toMatchObject({ status: 'error', failureKind: 'disk_limit' });
     expect(done?.failureDetail).toMatch(
-      /^the sandbox was stopped because it wrote \d+ MB, over its 5 MB disk limit$/,
+      new RegExp(
+        `^the sandbox was stopped because it wrote \\d+ MB, over its ${limitMb} MB disk limit$`,
+      ),
     );
     expect(lines.some((l) => l.includes('sandbox killed: it wrote'))).toBe(true);
     expect(await leftovers(run.id)).toBe(0);
