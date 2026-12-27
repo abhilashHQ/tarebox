@@ -1,6 +1,6 @@
 # 0013. Hosting on AWS EC2
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [0022](0022-one-server-with-its-own-database.md)
 - Date: 2026-10-28
 
 ## Context

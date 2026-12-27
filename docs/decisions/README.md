@@ -21,8 +21,8 @@ it and the old one gets a `Superseded by` line.
 | [0009](0009-diff-checks.md)                              | Checking a chat's diff before it is committed or published      | Accepted                   |
 | [0010](0010-token-budget.md)                             | A token budget per turn                                         | Accepted                   |
 | [0011](0011-single-user-sign-in.md)                      | Single-user sign-in with a password and a signed cookie         | Accepted                   |
-| [0012](0012-single-vm-deployment.md)                     | Deploying on one VM with Docker Compose                         | Accepted                   |
-| [0013](0013-hosting-on-aws-ec2.md)                       | Hosting on AWS EC2                                              | Accepted                   |
+| [0012](0012-single-vm-deployment.md)                     | Deploying on one VM with Docker Compose                         | Superseded in part by 0022 |
+| [0013](0013-hosting-on-aws-ec2.md)                       | Hosting on AWS EC2                                              | Superseded in part by 0022 |
 | [0014](0014-streaming-replies.md)                        | Streaming the reply, and ending turns with plain text           | Accepted                   |
 | [0015](0015-durable-turns.md)                            | Durable turns: a step journal in Postgres                       | Accepted                   |
 | [0016](0016-observability-and-load.md)                   | Observability: one trace per turn, and an open-loop load test   | Accepted                   |
@@ -31,6 +31,7 @@ it and the old one gets a `Superseded by` line.
 | [0019](0019-llm-gateway.md)                              | LLM gateway: token fair queueing, AIMD lanes, failover, budgets | Accepted                   |
 | [0020](0020-connecting-github-accounts.md)               | Connecting GitHub accounts from Settings                        | Accepted                   |
 | [0021](0021-workspace-provider-keys.md)                  | Models and API keys picked by the workspace                     | Accepted                   |
+| [0022](0022-one-server-with-its-own-database.md)         | One server with its own database, gVisor sandboxes and no SSH   | Accepted                   |
 
 ## Template
 
