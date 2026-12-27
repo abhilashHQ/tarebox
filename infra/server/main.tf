@@ -52,8 +52,8 @@ resource "aws_instance" "server" {
     tags = { Name = "tarebox", backup = "tarebox-daily" }
   }
 
-  # Hop limit 1: containers sit behind Docker's bridge, one hop further, so repo code in a sandbox
-  # can't read instance metadata or borrow the server's role.
+  # Every read needs a token, and with a hop limit of 1 the token doesn't get past Docker's bridge, so
+  # repo code in a sandbox can't borrow the server's role.
   metadata_options {
     http_tokens                 = "required"
     http_put_response_hop_limit = 1

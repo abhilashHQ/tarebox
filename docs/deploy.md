@@ -61,10 +61,12 @@ docker info --format '{{json .Runtimes}}' | grep -o runsc | head -1    # runsc
 If `cloud-init` says `error`, the reason is at the end of `/var/log/cloud-init-output.log`. Both scripts
 are safe to run again: `sudo bash bootstrap.sh`, then `bash init-env.sh`.
 
-Check that a container can't reach the instance's metadata. This should time out:
+Check that a container can't get a token for the instance's metadata, which every read of it needs.
+This should time out:
 
 ```bash
-docker run --rm busybox:1.37 wget -T 3 -qO- http://169.254.169.254/latest/meta-data/
+docker run --rm curlimages/curl -sS -m 3 -X PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60'
 ```
 
 ## 5. Configure Tarebox
@@ -93,14 +95,12 @@ On the server, `nano .env` and set:
 `DEFAULT_TENANT_API_KEY`, `GATEWAY_TOKEN` and `KEY_ENCRYPTION_SECRET`. Leave `POSTGRES_PASSWORD` alone
 after the first start: Postgres only reads it when it creates the database.
 
-The GitHub App's private key goes next to `.env`. Paste it in, then press Enter and Ctrl+D:
+The GitHub App's private key goes in `github-app.pem`, which `init-env.sh` left empty next to `.env`.
+Paste it in, then press Enter and Ctrl+D. Without a GitHub App, leave the file empty.
 
 ```bash
-(umask 377 && cat > github-app.pem)
+cat > github-app.pem
 ```
-
-Without a GitHub App, create an empty file instead (`touch github-app.pem`): Compose mounts it either
-way.
 
 **Copy `.env` into your password manager.** `KEY_ENCRYPTION_SECRET` opens the provider keys people save
 in Settings ([ADR 0021](decisions/0021-workspace-provider-keys.md)); if it is lost or changed, those

@@ -31,8 +31,8 @@ the operator's address, which changes on a home connection.
   it would from a power cut.
 - **Sandboxes run on gVisor by default** (`SANDBOX_RUNTIME=runsc`), the same pinned release as the
   fleet. CI runs the sandbox, agent and worker integration tests on it.
-- **Containers can't reach instance metadata.** Tokens are required and the hop limit is 1, so the
-  answer never gets past Docker's bridge. The server's role can open a Session Manager shell and is
+- **Containers can't read instance metadata.** Every read needs a token, and with a hop limit of 1 the
+  token never gets past Docker's bridge. The server's role can open a Session Manager shell and is
   denied every Parameter Store read.
 - **Terraform creates the server** (`infra/server`), separately from the fleet in `infra/aws`: a
   `t3a.large` (2 vCPU, 8 GiB, x86) in `ap-south-1` with a 40 GiB gp3 disk, a fixed IP and its own VPC.
@@ -65,4 +65,10 @@ data that a day-old snapshot isn't good enough for.
 - `t3a` runs on CPU credits. Beyond its 30% baseline a long busy stretch costs $0.05 per vCPU-hour, at
   most about $0.07 an hour on top of the instance.
 - If the instance can't reach AWS there is no way in except a reboot, or attaching the disk elsewhere.
+- gVisor doesn't notice when Docker takes a sandbox's network away after an install. The network is cut
+  (the integration tests check it by name and by address), but a repo's tests that call out hang until
+  they time out instead of failing at once. The next turn starts from the cached dependency image with no
+  network at all and fails fast. The Codex engine needs to rejoin the network after an install, so it
+  can't be used with gVisor on a repository that installs dependencies. It isn't part of this deployment.
+- A sandbox's disk limit works in whole GiB on gVisor. The limits in use, 1 and 2 GiB, already are.
 - Postgres shares 8 GiB with the sandboxes, so it is capped at 512 MB.

@@ -63,6 +63,10 @@ created with `network: 'bridge'` runs the install online, then:
 2. `disconnectNetwork()` detaches the container from Docker's bridge. Only `lo` is left in
    `/sys/class/net`, so no command started later can reach anything.
 
+On gVisor the interface is gone from the host but the sandbox doesn't notice. Nothing gets in or out,
+but calls hang until they time out instead of failing at once, and the sandbox can't rejoin:
+`connectNetwork()` throws.
+
 The rest of the hardening (no capabilities, uid 1000, resource limits) applies during the
 install too, so install scripts run as untrusted code like everything else.
 
@@ -124,6 +128,10 @@ and stop when the sandbox is destroyed.
 
 The limit is soft: a process can write as much as the disk allows in the 10 s between checks
 before it is caught. It stops runaway writes, not exact quotas.
+
+On gVisor (`runtime: 'runsc'`) it is coarser. Everything the sandbox writes lives in one file that
+grows 1 GiB at a time, and Docker reports that file's full length, so `workspaceMb` is rounded up to
+whole GiB there.
 
 ## How `exec` works
 

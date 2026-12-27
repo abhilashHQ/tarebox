@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 umask 077
 [ -f .env ] || cp .env.example .env
 chmod 600 .env
+# compose mounts the key file even when publishing is off, and won't start without it
+[ -e github-app.pem ] || touch github-app.pem
 
 fill() {
   if grep -q "^$1=." .env; then return; fi

@@ -4,6 +4,9 @@ import { createSandbox } from '../src/docker.ts';
 const image = process.env.SANDBOX_IMAGE ?? 'tarebox-sandbox:dev';
 const runtime = process.env.SANDBOX_RUNTIME === 'runsc' ? 'runsc' : 'runc';
 
+const gvisor = runtime === 'runsc';
+const tooMuch = gvisor ? 1_300_000_000 : 20_000_000;
+
 const until = async (check: () => boolean, ms = 10_000) => {
   const end = Date.now() + ms;
   while (!check() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
@@ -20,10 +23,15 @@ describe('disk watchdog', () => {
       onKilled: (reason) => killed.push(reason),
     });
     try {
-      await sandbox.exec('head -c 20000000 /dev/urandom > /home/node/blob');
+      // the watchdog may kill the sandbox while this is still writing
+      await sandbox.exec(`head -c ${tooMuch} /dev/zero > /home/node/blob`).catch(() => {});
       await until(() => killed.length > 0);
       expect(killed).toEqual([
-        expect.stringMatching(/^it wrote \d+ MB, over its 5 MB disk limit$/),
+        expect.stringMatching(
+          gvisor
+            ? /^it wrote 2048 MB, over its 1024 MB disk limit$/
+            : /^it wrote \d+ MB, over its 5 MB disk limit$/,
+        ),
       ]);
       await expect(sandbox.exec('echo alive')).rejects.toThrow(/sandbox was killed: it wrote/);
     } finally {

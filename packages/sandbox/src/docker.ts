@@ -11,7 +11,7 @@ import {
 } from './command.ts';
 import { putFiles, readFile } from './files.ts';
 import { CappedBuffer } from './output.ts';
-import { containerSpec, DEFAULT_LIMITS } from './spec.ts';
+import { containerSpec, diskLimitMb } from './spec.ts';
 import type { ExecOptions, ExecResult, Sandbox, SandboxOptions } from './types.ts';
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 1024 * 1024;
@@ -167,12 +167,12 @@ export async function createSandbox(
   let removal: Promise<void> | undefined;
   let watchdog: NodeJS.Timeout | undefined;
 
-  const limitMb = { ...DEFAULT_LIMITS, ...opts.limits }.workspaceMb;
+  const limitMb = diskLimitMb(opts);
   const checkDisk = async () => {
     try {
-      const used = await writableLayerBytes(container);
-      if (used > limitMb * MB) {
-        state.killed = `it wrote ${Math.round(used / MB)} MB, over its ${limitMb} MB disk limit`;
+      const usedMb = Math.round((await writableLayerBytes(container)) / MB);
+      if (usedMb > limitMb) {
+        state.killed = `it wrote ${usedMb} MB, over its ${limitMb} MB disk limit`;
         opts.onKilled?.(state.killed);
         await container.kill({ signal: 'SIGKILL' }).catch(() => {});
         return;
@@ -198,6 +198,9 @@ export async function createSandbox(
     async connectNetwork() {
       if (opts.network !== 'bridge') throw new Error('this sandbox was created without a network');
       if (!state.offline) return;
+      if (opts.runtime === 'runsc') {
+        throw new Error("a gVisor sandbox can't rejoin the network once it has left it");
+      }
       await docker.getNetwork('bridge').connect({ Container: container.id });
       state.offline = false;
     },

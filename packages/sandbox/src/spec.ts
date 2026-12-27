@@ -13,6 +13,14 @@ export const SANDBOX_LABEL = 'tarebox.sandbox';
 export const OWNER_LABEL = 'tarebox.owner';
 
 const MB = 1024 * 1024;
+const GB_IN_MB = 1024;
+
+// gVisor keeps everything a sandbox writes in one file that grows 1 GiB at a time, and Docker reports
+// that file's full length, so there the limit only works in whole GiB.
+export function diskLimitMb({ limits, runtime }: Pick<SandboxOptions, 'limits' | 'runtime'>) {
+  const mb = limits?.workspaceMb ?? DEFAULT_LIMITS.workspaceMb;
+  return runtime === 'runsc' ? Math.ceil(mb / GB_IN_MB) * GB_IN_MB : mb;
+}
 
 export function containerSpec(opts: SandboxOptions): ContainerCreateOptions {
   const limits = { ...DEFAULT_LIMITS, ...opts.limits };
