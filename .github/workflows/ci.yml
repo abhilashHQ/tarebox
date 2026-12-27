@@ -80,6 +80,8 @@ jobs:
     defaults:
       run:
         working-directory: infra/deploy
+    env:
+      COMPOSE_FILE: compose.yml:compose.ci.yml
     steps:
       - uses: actions/checkout@v4
       - run: sudo SWAP_SIZE=1G bash bootstrap.sh
@@ -90,10 +92,16 @@ jobs:
             -e 's|^TAREBOX_PASSWORD_HASH=.*|TAREBOX_PASSWORD_HASH=ci|' \
             -e 's|^LLM_PROVIDER=.*|LLM_PROVIDER=mock|' -e 's|^LLM_MODEL=.*|LLM_MODEL=mock|' \
             -e 's|^GATEWAY_LANES=.*|GATEWAY_LANES=[{"provider":"mock","ceiling":8}]|' .env
+      - name: move off port 443, which GitHub's own proxy holds on some runners
+        run: |
+          cat > compose.ci.yml <<'YML'
+          services:
+            caddy:
+              ports: !override ['8080:80', '8443:443', '8443:443/udp']
+          YML
       - run: docker compose build api gateway web worker
-      - run: sudo ss -Hlntup '( sport = :80 or sport = :443 )'
       - run: docker compose up -d
-      - run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost/healthz
+      - run: curl -fsSk --retry 10 --retry-delay 2 --retry-all-errors https://localhost:8443/healthz
       - name: the worker is up and the database is migrated
         run: |
           timeout 60 sh -c 'until docker compose logs worker | grep -q " ready "; do sleep 1; done'
